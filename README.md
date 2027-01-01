@@ -5,7 +5,11 @@ Trust monitoring for Bittensor subnets — **Track 2: Data, Security & Trust
 subnet with explained components, consensus anomaly flags, metagraph
 drill-down, alert feed, hash-chained audit log, exportable trust report.
 
+![Logo](docs/logo.png)
+
 ![Dashboard](docs/screenshot.png)
+
+Video pitch: `video-pitch.mp4` (86s, labelled demo fixture)
 
 Live demo: https://watzthasoon.github.io/subnet-health-desk/
 (`?demo=1` recorded fixture, `?drill=<netuid>` deep-link drill-down)
