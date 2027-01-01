@@ -31,7 +31,7 @@ docs/logo.png (512x512)
 
 ## Pitch video + Demo video
 video-pitch.mp4 (same file both slots, as Agent Spend Desk)
-Release asset URL: TBD after push (see below)
+Release asset: https://github.com/watzthasoon/subnet-health-desk/releases/download/v1.0-hackathon/video-pitch.mp4
 
 ## Codebase / repo
 https://github.com/watzthasoon/subnet-health-desk
