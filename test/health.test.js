@@ -1,0 +1,12 @@
+import {test} from 'node:test'; import assert from 'node:assert';
+import {healthScore,anomalies,metagraphAnomalies,auditEntry} from '../src/health.js';
+const healthy={id:64,name:'Chutes',emission_miner_burn:0,active_miners:100,hhi_normalized:0.02,nakamoto_coefficient:20,volume_24h_usd:50000,emission_percent:5,price_evolution_h_24:2,top10_share:0.2};
+const sick={id:999,name:'Dead',emission_miner_burn:95,active_miners:0,hhi_normalized:0.6,nakamoto_coefficient:1,volume_24h_usd:0,emission_percent:0.001,price_evolution_h_24:-60,emission_evolution_d_1:80,top10_share:0.95};
+test('healthy scores high',()=>assert.ok(healthScore(healthy).score>=90));
+test('sick scores low with reasons',()=>{const h=healthScore(sick);assert.ok(h.score<40);assert.ok(h.reasons.length>=4)});
+test('anomalies flag burn/no miners/concentration',()=>{const t=anomalies(sick).map(a=>a.type);assert.ok(t.includes('miner_burn_extreme'));assert.ok(t.includes('no_miners'));assert.ok(t.includes('concentration'))});
+test('healthy no critical',()=>assert.ok(!anomalies(healthy).some(a=>a.level==='critical')));
+test('metagraph vtrust collapse',()=>{const n=Array.from({length:10},(_,i)=>({is_validator:true,vtrust:0.1,stake:100,incentive:0.1,type:'validator'}));assert.ok(metagraphAnomalies(n).some(a=>a.type==='vtrust_collapse'))});
+test('incentive concentration',()=>{const n=[{incentive:0.9,type:'miner'},{incentive:0.05,type:'miner'},{incentive:0.05,type:'miner'}];assert.ok(metagraphAnomalies(n).some(a=>a.type==='incentive_concentration'))});
+test('audit chain hashes differ',async()=>{const a=await auditEntry('0',{x:1});const b=await auditEntry(a.hash,{x:2});assert.notEqual(a.hash,b.hash);assert.equal(b.prev,a.hash)});
+test('score clamped',()=>assert.ok(healthScore(sick).score>=0&&healthScore(healthy).score<=100));

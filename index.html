@@ -1,0 +1,125 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Subnet Health & Anomaly Desk — Bittensor</title>
+<style>
+:root{--bg:#0b0f17;--panel:#121a29;--line:#22304a;--txt:#e6edf7;--mut:#8fa3bf;--acc:#f5c542;--ok:#3ddc97;--warn:#ffb454;--crit:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,sans-serif}
+header{padding:20px 24px 8px;display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
+h1{font-size:24px;margin:0}h1 span{color:var(--acc)}.sub{color:var(--mut)}
+.badge{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--mut)}
+.badge.live{color:var(--ok);border-color:var(--ok)}.badge.demo{color:var(--warn);border-color:var(--warn)}
+main{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;padding:16px 24px 32px}@media(max-width:900px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{margin:0 0 12px;font-size:16px}.stats{display:flex;gap:18px;flex-wrap:wrap;padding:0 24px}
+.stat b{font-size:22px;display:block}.stat{color:var(--mut);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}tr.row{cursor:pointer}tr.row:hover{background:#182238}
+.bar{height:8px;background:#1c2942;border-radius:4px;min-width:70px}.bar i{display:block;height:100%;border-radius:4px;background:var(--ok)}
+.grade{font-weight:700}.alert{border-left:3px solid var(--mut);padding:8px 10px;margin:8px 0;background:#0e1626;border-radius:0 8px 8px 0;font-size:13px}
+.alert.critical{border-color:var(--crit)}.alert.warn{border-color:var(--warn)}.alert.info{border-color:var(--acc)}
+.alert b{text-transform:uppercase;font-size:11px;letter-spacing:.04em}.alert .d{color:var(--mut)}
+button{background:#1c2942;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+input{background:#0e1626;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.mono{font-family:ui-monospace,monospace;font-size:12px;color:var(--mut);word-break:break-all}
+.hist{display:flex;gap:4px;align-items:end;height:56px;margin:6px 0}.hist div{flex:1;background:var(--acc);border-radius:3px 3px 0 0;min-height:2px}
+.comp{font-size:12px;margin:5px 0}.comp .bar{margin-top:2px}.weak{color:var(--crit)}.mixed{color:var(--warn)}.strong{color:var(--ok)}
+.mini{font-size:12px}.mini td,.mini th{padding:4px 6px}
+footer{padding:0 24px 24px;color:var(--mut);font-size:12px}a{color:var(--acc)}
+</style></head><body>
+<header><h1>Subnet Health <span>&amp; Anomaly Desk</span></h1><span class="sub">Bittensor subnet monitoring · consensus anomaly flags · audit log</span>
+<span id="src" class="badge">loading…</span><button id="refresh">↻ Refresh live</button>
+<label class="sub"><input type="checkbox" id="demo"> demo fixture</label></header>
+<section class="stats" id="stats"></section>
+<main>
+<section class="panel"><h2>Subnet health ranking</h2>
+<input id="q" placeholder="Filter name / netuid…" aria-label="Filter subnets">
+<table><thead><tr><th>Subnet</th><th>Health</th><th>Grade</th><th>Emission %</th><th>Active miners</th><th>Price 24h</th><th>Flags</th></tr></thead>
+<tbody id="rows"></tbody></table><p class="sub" id="drill">Click a subnet for metagraph drill-down (validators, vtrust, incentive concentration).</p></section>
+<aside>
+<section class="panel"><h2>🚨 Alert feed</h2><div id="alerts"></div></section>
+<section class="panel" style="margin-top:16px"><h2>🧪 Anomaly harness <span class="sub" id="harnessState"></span></h2>
+<div id="harness" class="sub">Synthetic attack scenarios proving detector coverage (not live data).</div>
+<button id="runHarness">Run harness</button></section>
+<section class="panel" style="margin-top:16px"><h2>📄 Trust report</h2>
+<button id="exportJson">Export report JSON</button> <button id="exportHtml">Export report HTML</button></section>
+<section class="panel" style="margin-top:16px"><h2>🧾 Audit log <span class="sub" id="auditState"></span></h2><div id="audit"></div>
+<button id="export">Export audit JSON</button></section>
+</aside></main>
+<footer>Data: <a href="https://api.taoswap.org/v2/subnets/">api.taoswap.org</a> (no key, read-only). Health score = emission 25% · miners 20% · holder spread 15% · nakamoto 15% · dereg risk 15% · price stability 10%. Flags are signals with evidence values, not accusations. LLM-assisted development disclosed. Built for Bittensor Global Hackathon Track 2 — Data, Security & Trust ($5,000).</footer>
+<script type="module">
+import {healthScore,subnetAnomalies,allMetagraphAnomalies,trustExplanation,auditAppend,auditVerify,sortAlerts} from './src/core.js';
+import {runHarness} from './src/harness.js';
+import {buildReport,reportHtml} from './src/report.js';
+import {FIXTURE} from './src/fixture.js';
+const $=id=>document.getElementById(id); let subnets=[],alerts=[],audit=[],live=false,lastDrill=null;
+const demoParam=new URLSearchParams(location.search).has('demo'); $('demo').checked=demoParam;
+async function load(){
+  const demo=$('demo').checked; live=false;
+  if(!demo){try{const r=await fetch('https://api.taoswap.org/v2/subnets/');if(!r.ok)throw 0;const d=await r.json();
+    subnets=d.results.filter(s=>s.id>0);live=true;}catch(e){}}
+  if(!live)subnets=FIXTURE.subnets;
+  $('src').textContent=live?`● LIVE api.taoswap.org · ${subnets.length} subnets · ${new Date().toLocaleTimeString()}`:`● DEMO fixture (recorded ${FIXTURE.captured}) · ${subnets.length} subnets`;
+  $('src').className='badge '+(live?'live':'demo');
+  alerts=sortAlerts(subnets.flatMap(subnetAnomalies));
+  audit=auditAppend(audit,{ts:new Date().toISOString(),event:'scan',source:live?'live':'fixture',subnets:subnets.length,alerts:alerts.length,
+    critical:alerts.filter(a=>a.severity==='critical').length});
+  render();
+}
+function render(){
+  const scored=subnets.map(s=>({s,h:healthScore(s),f:subnetAnomalies(s).length})).sort((a,b)=>b.h.score-a.h.score);
+  const q=$('q').value.toLowerCase();
+  $('rows').innerHTML=scored.filter(({s})=>!q||s.name?.toLowerCase().includes(q)||String(s.id)===q).slice(0,40).map(({s,h,f})=>
+   `<tr class="row" data-id="${s.id}" data-name="${s.name}"><td><b>SN${s.id}</b> ${s.name??''}</td>
+    <td><div class="bar"><i style="width:${h.score}%;background:${h.score>=60?'var(--ok)':h.score>=40?'var(--warn)':'var(--crit)'}"></i></div>${h.score}</td>
+    <td class="grade">${h.grade}</td><td>${(s.emission_percent??0).toFixed(2)}</td><td>${s.active_miners??'—'}</td>
+    <td>${(s.price_evolution_h_24??0).toFixed(1)}%</td><td>${f||''}</td></tr>`).join('');
+  document.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>drill(+tr.dataset.id,tr.dataset.name));
+  const crit=alerts.filter(a=>a.severity==='critical').length;
+  $('stats').innerHTML=[[subnets.length,'subnets scanned'],[alerts.length,'anomaly flags'],[crit,'critical'],
+    [scored[0]?`SN${scored[0].s.id} ${scored[0].h.score}`:'—','healthiest'],[scored.at(-1)?`SN${scored.at(-1).s.id} ${scored.at(-1).h.score}`:'—','weakest']]
+    .map(([v,l])=>`<div class="stat"><b>${v}</b>${l}</div>`).join('');
+  $('alerts').innerHTML=alerts.slice(0,25).map(a=>`<div class="alert ${a.severity}"><b>${a.severity} · SN${a.netuid} ${a.name??''}</b>
+    <div>${a.code.replaceAll('_',' ')}</div><div class="d">${a.detail}</div></div>`).join('')||'<p class="sub">No flags.</p>';
+  const v=auditVerify(audit); $('auditState').textContent=v.ok?`· chain verified (${v.entries})`:`· BROKEN at ${v.at}`;
+  $('audit').innerHTML=audit.slice(-6).reverse().map(e=>`<div class="mono">#${e.seq} ${e.event} ${e.source??''} alerts=${e.alerts??''} hash=${e.hash}</div>`).join('');
+}
+async function drill(id,name){
+  $('drill').textContent=`Loading metagraph SN${id}…`; let neurons=null,src='live';
+  if(live){try{const r=await fetch(`https://api.taoswap.org/metagraph/${id}/`);if(r.ok)neurons=(await r.json()).neurons;}catch(e){}}
+  if(!neurons){neurons=FIXTURE.metagraphs[String(id)];src='fixture';}
+  if(!neurons){$('drill').textContent=`SN${id}: metagraph unavailable (API down, no fixture).`;return;}
+  const subnet=subnets.find(s=>s.id===id)||{id,name};
+  const {stats,detail,anomalies}=allMetagraphAnomalies(id,name,neurons);
+  const trust=trustExplanation(subnet,neurons);
+  lastDrill={netuid:id,name,source:src,trust,detail,anomalies};
+  audit=auditAppend(audit,{ts:new Date().toISOString(),event:'drilldown',netuid:id,source:src,alerts:anomalies.length});
+  const pct=v=>(v*100).toFixed(1)+'%';
+  const maxB=Math.max(1,...detail.vtrust.buckets);
+  const hist=detail.vtrust.buckets.map((b,i)=>`<div style="height:${Math.max(4,b/maxB*100)}%" title="vtrust ${i*0.2}–${(i+1)*0.2}: ${b}"></div>`).join('');
+  const comp=trust.components.map(c=>`<div class="comp"><span class="${c.verdict}"><b>${c.label} ${c.value}</b></span> <span class="sub">(${c.weight}% · ${c.verdict}) ${c.why}</span><div class="bar"><i style="width:${c.value}%;background:${c.value>=70?'var(--ok)':c.value>=45?'var(--warn)':'var(--crit)'}"></i></div></div>`).join('');
+  const vrows=detail.topValidators.map(v=>`<tr><td>UID ${v.uid}</td><td>${v.stake.toFixed(0)}</td><td>${v.vtrust.toFixed(2)}</td><td>${pct(v.dividends)}</td><td class="mono">${v.hotkey??''}</td></tr>`).join('');
+  const mrows=detail.topMiners.map(m=>`<tr><td>UID ${m.uid}</td><td>${pct(m.incentive)}</td><td>${m.emission.toFixed(4)}</td><td>${m.stake.toFixed(0)}</td><td class="mono">${m.hotkey??''}</td></tr>`).join('');
+  $('drill').innerHTML=`<b>SN${id} ${name}</b> (${src}) — ${stats.neurons} neurons · ${stats.activeValidators}/${stats.validators} active validators ·
+   ${stats.earningMiners}/${stats.miners} miners earning · trust <b>${trust.score}/100 (${trust.grade})</b>
+   <h3>Trust score explanation</h3><p class="sub">${trust.summary}</p>${comp}
+   <h3>Stake concentration</h3><p>Validator stake top-1 ${pct(detail.validatorStake.top1)} · top-5 ${pct(detail.validatorStake.top5)} · nakamoto ${detail.validatorStake.nakamoto} · HHI ${detail.validatorStake.hhi.toFixed(3)}<br>
+   Incentive top-1 ${pct(detail.incentive.top1)} · top-5 ${pct(detail.incentive.top5)} · emission top-1 ${pct(detail.emission.top1)}${detail.clones.length?`<br>Clone clusters: ${detail.clones.map(c=>c.count+' miners @ '+c.incentive).join(', ')}`:''}</p>
+   <h3>Vtrust distribution</h3><p class="sub">mean ${detail.vtrust.mean.toFixed(2)} · median ${detail.vtrust.median.toFixed(2)} · p10 ${detail.vtrust.p10.toFixed(2)} · p90 ${detail.vtrust.p90.toFixed(2)} · ${detail.vtrust.lowTrust} below 0.5</p>
+   <div class="hist">${hist}</div><p class="sub">buckets 0–.2 · .2–.4 · .4–.6 · .6–.8 · .8–1.0</p>
+   <h3>Top validators (stake)</h3><table class="mini"><thead><tr><th>UID</th><th>Stake</th><th>Vtrust</th><th>Dividends</th><th>Hotkey</th></tr></thead><tbody>${vrows}</tbody></table>
+   <h3>Top miners (incentive)</h3><table class="mini"><thead><tr><th>UID</th><th>Incentive</th><th>Emission</th><th>Stake</th><th>Hotkey</th></tr></thead><tbody>${mrows}</tbody></table>`+
+   (anomalies.length?anomalies.map(a=>`<div class="alert ${a.severity}"><b>${a.severity}</b> ${a.code.replaceAll('_',' ')}<div class="d">${a.detail}</div></div>`).join(''):'<div>No metagraph anomalies.</div>');
+  renderAuditOnly();
+}
+function renderAuditOnly(){const v=auditVerify(audit);$('auditState').textContent=v.ok?`· chain verified (${v.entries})`:`· BROKEN at ${v.at}`;
+ $('audit').innerHTML=audit.slice(-6).reverse().map(e=>`<div class="mono">#${e.seq} ${e.event} ${e.source??''} alerts=${e.alerts??''} hash=${e.hash}</div>`).join('');}
+$('refresh').onclick=load;$('demo').onchange=load;$('q').oninput=render;
+$('export').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({alerts,audit},null,2)],{type:'application/json'}));a.download='subnet-desk-audit.json';a.click();};
+function showHarness(){const r=runHarness();$('harnessState').textContent=`· ${r.passed}/${r.total} passed`;
+ $('harness').innerHTML=Object.entries(r.byFamily).map(([f,v])=>`<div>${f.replaceAll('_',' ')}: <b>${v.passed}/${v.total}</b></div>`).join('')+
+ '<p class="sub">Weight-copying, vtrust collapse, emission spike, miner exit, concentration, combined + healthy controls.</p>';}
+$('runHarness').onclick=showHarness; showHarness();
+const dl=(name,content,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();};
+$('exportJson').onclick=()=>dl('subnet-trust-report.json',JSON.stringify(buildReport({subnets,alerts,audit,source:live?'live':'fixture',drill:lastDrill}),null,2),'application/json');
+$('exportHtml').onclick=()=>dl('subnet-trust-report.html',reportHtml(buildReport({subnets,alerts,audit,source:live?'live':'fixture',drill:lastDrill})),'text/html');
+load().then(()=>{const first=document.querySelector('tr.row');const drillId=new URLSearchParams(location.search).get('drill');if(drillId){const s=subnets.find(x=>x.id==drillId);drill(+drillId,s?.name??'');}else if(demoParam&&FIXTURE.metagraphs['1'])drill(1,'Apex');});
+</script></body></html>
